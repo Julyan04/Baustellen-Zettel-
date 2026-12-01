@@ -1,0 +1,2006 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Baustellenzettel">
+    <title>Digitaler Baustellenzettel – GaLaBau</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #signature-canvas {
+            touch-action: none;
+            cursor: crosshair;
+        }
+        /* Verhindert unerwünschtes Zoomen bei Fokus auf Inputs unter iOS */
+        input, select, textarea {
+            font-size: 16px !important;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 pb-32">
+
+    <!-- Toast-Benachrichtigung -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-xl text-white text-sm font-semibold shadow-lg transition-all duration-300"></div>
+
+    <!-- Eigener Bestätigungs-Dialog -->
+    <div id="confirm-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <h3 id="confirm-title" class="text-lg font-bold text-gray-900">Bestätigen</h3>
+            <p id="confirm-text" class="text-sm text-gray-600"></p>
+            <div class="flex gap-2 pt-2">
+                <button type="button" onclick="closeConfirmModal()" class="flex-1 py-2.5 rounded-xl bg-gray-100 text-gray-700 font-semibold text-sm">Abbrechen</button>
+                <button type="button" id="confirm-ok-btn" class="flex-1 py-2.5 rounded-xl bg-red-600 text-white font-semibold text-sm">Ja, ausführen</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chef-PIN Modal -->
+    <div id="pin-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-xs w-full p-5 shadow-xl space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-bold text-gray-900 flex items-center gap-2">
+                    <span>🔒</span> Chef-Bereich
+                </h3>
+                <button type="button" onclick="closePinModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold px-2">✕</button>
+            </div>
+            <p class="text-xs text-gray-500">Bitte Chef-PIN eingeben (Standard: 1234), um Preise, Kundenliste, Backup und Einstellungen freizuschalten.</p>
+            <input type="password" inputmode="numeric" id="pin-input" maxlength="8" placeholder="PIN eingeben" class="w-full text-center tracking-widest text-xl font-bold border border-gray-300 rounded-xl px-3 py-3 focus:outline-none focus:border-green-600" onkeydown="if(event.key==='Enter') verifyPin()">
+            <p id="pin-error" class="text-xs text-red-600 font-semibold hidden text-center">Falsche PIN!</p>
+            <button type="button" onclick="verifyPin()" class="w-full py-3 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm shadow">Freischalten</button>
+        </div>
+    </div>
+
+    <!-- Einstellungen Modal (nur im Chef-Modus erreichbar) -->
+    <div id="settings-modal" class="fixed inset-0 bg-black/50 z-50 hidden overflow-y-auto p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full mx-auto my-6 p-5 shadow-xl space-y-4">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="text-lg font-bold text-gray-900">⚙️ Chef-Einstellungen & Vorlagen</h3>
+                <button type="button" onclick="closeSettingsModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold px-2">✕</button>
+            </div>
+
+            <div class="space-y-3 max-h-[72vh] overflow-y-auto pr-1">
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Firmenname</label>
+                    <input type="text" id="set-company" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Firmenlogo (für Kopfzeile & PDF)</label>
+                    <div class="flex items-center gap-3">
+                        <input type="file" id="set-logo-file" accept="image/*" onchange="handleLogoUpload(event)" class="text-xs text-gray-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-green-50 file:text-green-700">
+                        <button type="button" onclick="removeCompanyLogo()" class="text-xs text-red-600 font-semibold underline">Logo entfernen</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Haupt-E-Mail (Büro)</label>
+                        <input type="email" id="set-email" placeholder="buero@firma.de" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Sicherheitskopie (CC Chef)</label>
+                        <input type="email" id="set-cc-email" placeholder="chef@firma.de" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Stundensatz Netto (€)</label>
+                        <input type="number" step="0.5" id="set-rate" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Chef-PIN ändern</label>
+                        <input type="text" maxlength="8" id="set-pin" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Mitarbeiter-Schnelltasten (mit Komma trennen)</label>
+                    <textarea id="set-workers" rows="2" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Tätigkeiten-Schnelltasten (mit Komma trennen)</label>
+                    <textarea id="set-tasks" rows="2" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Material & Maschinen-Schnelltasten (mit Komma trennen)</label>
+                    <textarea id="set-materials" rows="2" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Müll-Arten / Entsorgung (mit Komma trennen)</label>
+                    <textarea id="set-waste" rows="2" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm"></textarea>
+                </div>
+
+                <!-- Kunden-Verwaltung (Name + Straße speichern & löschen) -->
+                <div class="border-t pt-3 space-y-2">
+                    <label class="block text-xs font-bold text-green-800 uppercase">📇 Kunden-Stammdaten (Name & Straße)</label>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input type="text" id="new-saved-cust-name" placeholder="Kundenname (z. B. Dietmar Becker)" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm">
+                        <input type="text" id="new-saved-cust-addr" placeholder="Straße, Hausnr., Ort" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm" onkeydown="if(event.key==='Enter'){event.preventDefault(); addSavedCustomer();}">
+                    </div>
+                    <button type="button" onclick="addSavedCustomer()" class="w-full py-2 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs font-bold">
+                        + Kunde mit Adresse speichern
+                    </button>
+                    <div id="saved-customers-list" class="space-y-1.5 max-h-40 overflow-y-auto pt-1"></div>
+                </div>
+
+                <!-- 100% Datensicherheit: Backup Export & Import -->
+                <div class="border-t pt-3 space-y-2">
+                    <label class="block text-xs font-bold text-blue-900 uppercase">🛡️ Datensicherung (Kunden, Verlauf & Einstellungen)</label>
+                    <p class="text-[11px] text-gray-500">Sichere deine komplette Kundenliste, Einstellungen und alle gespeicherten Zettel als Datei in „Dateien“ / iCloud.</p>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="exportFullBackup()" class="py-2.5 px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold text-center">
+                            💾 Backup sichern
+                        </button>
+                        <label class="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-300 text-xs font-bold text-center cursor-pointer">
+                            📂 Backup laden
+                            <input type="file" accept=".json,application/json" onchange="importFullBackup(event)" class="hidden">
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex gap-2 pt-3 border-t">
+                <button type="button" onclick="closeSettingsModal()" class="flex-1 py-2.5 rounded-xl bg-gray-100 text-gray-700 font-semibold text-sm">Abbrechen</button>
+                <button type="button" onclick="saveSettings()" class="flex-1 py-2.5 rounded-xl bg-green-700 text-white font-bold text-sm">Speichern</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Verlauf & Chef-Auswertung Modal -->
+    <div id="history-modal" class="fixed inset-0 bg-black/50 z-50 hidden overflow-y-auto p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full mx-auto my-6 p-5 shadow-xl space-y-4">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="text-lg font-bold text-gray-900">📂 Gespeicherte Zettel & Verlauf</h3>
+                <button type="button" onclick="closeHistoryModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold px-2">✕</button>
+            </div>
+
+            <!-- Chef-Werkzeuge im Verlauf (nur wenn Chef-PIN entsperrt) -->
+            <div id="history-chef-tools" class="hidden bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-blue-900 uppercase">👑 Chef-Sammelrechnung & Export</span>
+                    <span id="selected-count-badge" class="text-xs font-bold bg-blue-200 text-blue-900 px-2 py-0.5 rounded-full">0 ausgewählt</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button type="button" onclick="copyCombinedInvoiceForSevdesk()" class="py-2 px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-sm">
+                        📋 Sammelrechnung für sevdesk kopieren
+                    </button>
+                    <button type="button" onclick="exportMonthlyHoursCSV()" class="py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm">
+                        📊 Monatsstunden als Excel / CSV laden
+                    </button>
+                </div>
+            </div>
+
+            <div id="history-list" class="space-y-2.5 max-h-[60vh] overflow-y-auto"></div>
+        </div>
+    </div>
+
+    <!-- Kopfzeile -->
+    <header class="bg-gradient-to-r from-green-800 to-green-700 text-white sticky top-0 z-30 shadow-md">
+        <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-3 min-w-0">
+                <div id="header-logo-wrapper" class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0 overflow-hidden">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 21c3-7 9-12 16-14-2 7-7 13-14 16-1-1-1.5-1.5-2-2z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 21l7-7"/>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h1 id="header-company-name" class="font-extrabold text-base sm:text-lg leading-tight truncate">GaLaBau Digital</h1>
+                    <p id="save-status-text" class="text-[11px] text-green-100">✓ Automatisch lokal gespeichert</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="openHistoryModal()" class="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5">
+                    <span>📂</span><span class="hidden sm:inline">Verlauf</span>
+                </button>
+                <button type="button" onclick="handleChefSettingsClick()" id="settings-btn" class="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1" title="Chef-Einstellungen">
+                    <span id="chef-lock-icon">🔒</span><span>⚙️</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-2xl mx-auto px-3 sm:px-4 pt-4 space-y-4">
+
+        <!-- Tagesplan: Mehrere Baustellen an einem Tag verwalten -->
+        <section class="bg-white rounded-2xl p-3.5 shadow-sm border border-gray-200 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-gray-500">📅 Baustellen heute</span>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="addNewJobSheet()" class="px-2.5 py-1.5 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs font-bold active:scale-95 transition">
+                        + Weitere Baustelle
+                    </button>
+                    <button type="button" onclick="deleteCurrentJobAsk()" class="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold active:scale-95 transition">
+                        Zettel löschen
+                    </button>
+                </div>
+            </div>
+            <div id="job-tabs-list" class="flex gap-2 overflow-x-auto pb-1"></div>
+        </section>
+
+        <!-- 1. KUNDE & DATUM -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">1</span>
+                Kunde & Baustelle
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="relative">
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">Kunde / Bauherr *</label>
+                    <input type="text" id="customer-name" autocomplete="off" placeholder="z. B. Dietmar Becker (oder Buchstaben tippen)" onfocus="filterCustomerDropdown(this.value)" oninput="handleCustomerInput(this.value)" class="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-green-600">
+                    <!-- Live-Vorschlagsliste beim Tippen -->
+                    <div id="customer-autocomplete-box" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-300 rounded-xl shadow-xl z-40 max-h-52 overflow-y-auto divide-y divide-gray-100"></div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">Datum</label>
+                    <input type="date" id="work-date" onchange="updateField('date', this.value)" class="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-green-600">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-gray-600 mb-1">Baustellen-Adresse</label>
+                <input type="text" id="customer-address" placeholder="Straße, Hausnummer, Ort" oninput="updateField('address', this.value)" class="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-600">
+            </div>
+            <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
+                <label class="block text-xs font-bold text-amber-900 mb-1">📌 Arbeitsauftrag / Info für Mitarbeiter (vorab eintragbar)</label>
+                <textarea id="chef-instructions" rows="2" placeholder="Was soll heute erledigt werden? (z. B. Hecke schneiden, 2 m³ Mulch verteilen...)" oninput="updateField('chefInstructions', this.value)" class="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-500"></textarea>
+            </div>
+        </section>
+
+        <!-- 2. MITARBEITER -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">2</span>
+                    Mitarbeiter vor Ort
+                </h2>
+                <span id="worker-count-badge" class="text-xs font-bold bg-green-100 text-green-800 px-2.5 py-1 rounded-full">0 Mitarbeiter</span>
+            </div>
+            <div id="quick-workers-list" class="flex flex-wrap gap-2"></div>
+            <div class="flex gap-2">
+                <input type="text" id="custom-worker-input" placeholder="Weiteren Namen eingeben..." onkeydown="if(event.key==='Enter'){event.preventDefault(); addCustomWorker();}" class="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-green-600">
+                <button type="button" onclick="addCustomWorker()" class="px-4 py-2 rounded-xl bg-gray-800 text-white text-xs font-bold">Hinzufügen</button>
+            </div>
+            <div id="selected-workers-list" class="flex flex-wrap gap-2"></div>
+        </section>
+
+        <!-- 3. FAHRT- & ARBEITSZEITEN -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">3</span>
+                Zeiten (Hinfahrt, Baustelle, Rückfahrt)
+            </h2>
+
+            <!-- Hinfahrt -->
+            <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-gray-700">🚚 Hinfahrt (Firma → Baustelle)</span>
+                    <span id="drive-to-duration" class="text-xs font-bold text-blue-700">0:00 Std.</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-500 mb-1">Abfahrt Firma</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-depart-company" onchange="updateField('departCompany', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('departCompany', 'time-depart-company')" class="px-2 py-1.5 rounded-lg bg-green-100 text-green-800 text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-500 mb-1">Ankunft Baustelle</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-arrive-site" onchange="updateField('arriveSite', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('arriveSite', 'time-arrive-site')" class="px-2 py-1.5 rounded-lg bg-green-100 text-green-800 text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Arbeitszeit Baustelle -->
+            <div class="bg-green-50/70 p-3 rounded-xl border border-green-200 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-green-900">🛠️ Arbeitszeit auf der Baustelle</span>
+                    <span id="work-net-duration" class="text-xs font-extrabold text-green-800">0:00 Std. (Netto)</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-600 mb-1">Arbeitsbeginn</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-work-start" onchange="updateField('workStart', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('workStart', 'time-work-start')" class="px-2 py-1.5 rounded-lg bg-green-700 text-white text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-600 mb-1">Arbeitsende</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-work-end" onchange="updateField('workEnd', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('workEnd', 'time-work-end')" class="px-2 py-1.5 rounded-lg bg-green-700 text-white text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pausen -->
+                <div class="grid grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-600 mb-1">☕ Frühstückspause (Min.)</label>
+                        <div class="flex gap-1">
+                            <input type="number" min="0" step="5" id="pause-breakfast" oninput="updateField('pauseBreakfast', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setPause('pauseBreakfast', 'pause-breakfast', 15)" class="px-2 py-1 rounded-lg bg-gray-200 text-xs font-bold">15</button>
+                            <button type="button" onclick="setPause('pauseBreakfast', 'pause-breakfast', 30)" class="px-2 py-1 rounded-lg bg-gray-200 text-xs font-bold">30</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-600 mb-1">🥪 Mittagspause (Min.)</label>
+                        <div class="flex gap-1">
+                            <input type="number" min="0" step="5" id="pause-lunch" oninput="updateField('pauseLunch', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setPause('pauseLunch', 'pause-lunch', 30)" class="px-2 py-1 rounded-lg bg-gray-200 text-xs font-bold">30</button>
+                            <button type="button" onclick="setPause('pauseLunch', 'pause-lunch', 45)" class="px-2 py-1 rounded-lg bg-gray-200 text-xs font-bold">45</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Rückfahrt -->
+            <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-gray-700">🏠 Rückfahrt (Baustelle → Firma)</span>
+                    <span id="drive-back-duration" class="text-xs font-bold text-blue-700">0:00 Std.</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-500 mb-1">Abfahrt Baustelle</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-depart-site" onchange="updateField('departSite', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('departSite', 'time-depart-site')" class="px-2 py-1.5 rounded-lg bg-green-100 text-green-800 text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-gray-500 mb-1">Ankunft Firma</label>
+                        <div class="flex gap-1">
+                            <input type="time" id="time-arrive-company" onchange="updateField('arriveCompany', this.value)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                            <button type="button" onclick="setNow('arriveCompany', 'time-arrive-company')" class="px-2 py-1.5 rounded-lg bg-green-100 text-green-800 text-xs font-bold">Jetzt</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live-Zeitbilanz -->
+            <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+                <div class="bg-gray-100 rounded-xl p-2">
+                    <div class="text-[11px] text-gray-500 font-semibold">Fahrt gesamt</div>
+                    <div id="summary-drive" class="text-sm font-extrabold text-gray-800">0:00 Std.</div>
+                </div>
+                <div class="bg-green-100 rounded-xl p-2">
+                    <div class="text-[11px] text-green-800 font-semibold">Netto-Arbeit</div>
+                    <div id="summary-work" class="text-sm font-extrabold text-green-900">0:00 Std.</div>
+                </div>
+                <div class="bg-amber-100 rounded-xl p-2">
+                    <div class="text-[11px] text-amber-800 font-semibold">Mannstunden</div>
+                    <div id="summary-manhours" class="text-sm font-extrabold text-amber-900">0:00 Std.</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. AUSGEFÜHRTE TÄTIGKEITEN -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">4</span>
+                Ausgeführte Arbeiten
+            </h2>
+            <div id="quick-tasks-list" class="flex flex-wrap gap-1.5"></div>
+            <textarea id="work-notes" rows="3" placeholder="Beschreibe hier alle durchgeführten Arbeiten..." oninput="updateField('notes', this.value)" class="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-600"></textarea>
+        </section>
+
+        <!-- 5. MÜLL & ENTSORGUNG -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">5</span>
+                    Müll & Entsorgung
+                </h2>
+                <button type="button" onclick="addWasteRow()" class="px-3 py-1.5 rounded-xl bg-green-700 text-white text-xs font-bold active:scale-95 transition">
+                    + Müll-Posten
+                </button>
+            </div>
+            <div id="quick-waste-list" class="flex flex-wrap gap-1.5"></div>
+            <div id="waste-list" class="space-y-2"></div>
+        </section>
+
+        <!-- 6. MATERIAL & MASCHINEN (OHNE PREISE FÜR MITARBEITER) -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">6</span>
+                    Material & Maschinen
+                </h2>
+                <button type="button" onclick="addMaterialRow()" class="px-3 py-1.5 rounded-xl bg-green-700 text-white text-xs font-bold active:scale-95 transition">
+                    + Material / Gerät
+                </button>
+            </div>
+            <div id="quick-material-list" class="flex flex-wrap gap-1.5"></div>
+            <div id="material-list" class="space-y-2"></div>
+        </section>
+
+        <!-- 7. FOTOS -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">7</span>
+                    Baustellen-Fotos
+                </h2>
+                <label class="px-3 py-1.5 rounded-xl bg-gray-800 text-white text-xs font-bold cursor-pointer active:scale-95 transition">
+                    📷 Foto hinzufügen
+                    <input type="file" accept="image/*" multiple onchange="handlePhotoUpload(event)" class="hidden">
+                </label>
+            </div>
+            <div id="photo-preview-grid" class="grid grid-cols-3 gap-2"></div>
+        </section>
+
+        <!-- 8. UNTERSCHRIFT -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-green-800 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-green-100 text-green-800 flex items-center justify-center text-xs">8</span>
+                    Unterschrift (Kunde / Vorarbeiter)
+                </h2>
+                <button type="button" onclick="clearSignature()" class="px-3 py-1 rounded-lg bg-red-50 text-red-600 border border-red-200 text-xs font-bold">
+                    Löschen
+                </button>
+            </div>
+            <div class="border-2 border-dashed border-gray-300 rounded-xl bg-gray-50 overflow-hidden">
+                <canvas id="signature-canvas" class="w-full h-36 block"></canvas>
+            </div>
+            <p class="text-[11px] text-gray-500 text-center">Bitte direkt mit dem Finger im Feld unterschreiben.</p>
+        </section>
+
+        <!-- AKTIONEN: SPEICHERN, PDF & E-MAIL -->
+        <section class="space-y-2.5 pt-1">
+            <div class="grid grid-cols-2 gap-2.5">
+                <button type="button" onclick="saveCurrentToHistory()" class="py-3.5 px-4 rounded-2xl bg-gray-800 hover:bg-gray-900 text-white font-bold text-sm shadow flex items-center justify-center gap-2 active:scale-95 transition">
+                    <span>💾</span> In Verlauf speichern
+                </button>
+                <button type="button" onclick="generatePDF()" class="py-3.5 px-4 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm shadow flex items-center justify-center gap-2 active:scale-95 transition">
+                    <span>📄</span> PDF erstellen
+                </button>
+            </div>
+            <button type="button" onclick="sendReportEmail()" class="w-full py-4 px-4 rounded-2xl bg-green-700 hover:bg-green-800 text-white font-extrabold text-base shadow-lg flex items-center justify-center gap-2 active:scale-95 transition">
+                <span>✉️</span> Baustellenzettel per E-Mail senden
+            </button>
+        </section>
+
+        <!-- CHEF-BEREICH: SEVDESK RECHNUNGS-TURBO (NUR NACH PIN SICHTBAR!) -->
+        <section id="chef-sevdesk-panel" class="hidden bg-gradient-to-br from-blue-900 to-blue-800 text-white rounded-2xl p-4 shadow-lg space-y-3 border border-blue-700">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-extrabold uppercase tracking-wider flex items-center gap-2">
+                    <span>👑</span> sevdesk Rechnungs-Turbo (Nur Chef)
+                </h2>
+                <button type="button" onclick="lockChefMode()" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold">
+                    🔒 Sperren
+                </button>
+            </div>
+
+            <div class="bg-white/10 rounded-xl p-3 space-y-1 text-xs">
+                <div class="flex justify-between">
+                    <span class="text-blue-200">Mannstunden (Netto):</span>
+                    <span id="chef-calc-hours" class="font-bold">0,00 Std.</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-blue-200">Stundensatz (Netto):</span>
+                    <span id="chef-calc-rate" class="font-bold">55,00 €</span>
+                </div>
+                <div class="flex justify-between text-sm font-extrabold border-t border-white/20 pt-1.5 mt-1.5">
+                    <span>Arbeitslohn Netto:</span>
+                    <span id="chef-calc-total" class="text-amber-300">0,00 €</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" onclick="copySevdeskInvoiceText()" class="py-3 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-gray-900 font-extrabold text-xs shadow flex items-center justify-center gap-1.5">
+                    <span>📋</span> 1. Rechnungstext kopieren
+                </button>
+                <a href="https://my.sevdesk.de/#/fi/invoice/create" target="_blank" rel="noopener noreferrer" class="py-3 px-3 rounded-xl bg-white text-blue-900 hover:bg-blue-50 font-extrabold text-xs shadow flex items-center justify-center gap-1.5 text-center">
+                    <span>🚀</span> 2. sevdesk Rechnung öffnen ↗
+                </a>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        // ==========================================
+        // DATENMODELL & SPEICHER-SCHLÜSSEL
+        // ==========================================
+        const STORAGE_SETTINGS = 'galabau_settings_v5';
+        const STORAGE_JOBS = 'galabau_jobs_v5';
+        const STORAGE_ACTIVE_JOB = 'galabau_active_job_v5';
+        const STORAGE_HISTORY = 'galabau_history_v5';
+
+        let chefUnlocked = false;
+        let selectedHistoryIds = new Set();
+
+        let settings = {
+            companyName: 'GaLaBau Digital',
+            companyLogo: '',
+            recipientEmail: '',
+            ccEmail: '',
+            defaultWorkers: ['Max', 'Lukas', 'Leon'],
+            quickTasks: ['Rasen mähen', 'Hecke schneiden', 'Unkraut entfernen', 'Pflasterarbeiten', 'Baumschnitt / Fällung', 'Grünschnitt geladen'],
+            quickMaterials: ['Minibagger', 'Rüttelplatte', 'Anhänger', 'Motorsäge / Freischneider', 'Sack Zement / Beton', 'Rindenmulch / Erde'],
+            wasteTypes: ['Grünschnitt', 'Gehölze', 'Splitt', 'Bauschutt', 'Wurzelwerk', 'Erdaushub', 'Altholz', 'Restmüll / Folie', 'Sonstiges'],
+            savedCustomers: [],
+            hourlyRate: 55,
+            chefPin: '1234'
+        };
+
+        function createEmptyJob(index = 1) {
+            const today = new Date().toISOString().split('T')[0];
+            return {
+                id: 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                label: `Baustelle ${index}`,
+                customerName: '',
+                date: today,
+                address: '',
+                chefInstructions: '',
+                workers: [],
+                departCompany: '',
+                arriveSite: '',
+                workStart: '',
+                workEnd: '',
+                pauseBreakfast: 15,
+                pauseLunch: 30,
+                departSite: '',
+                arriveCompany: '',
+                notes: '',
+                wasteItems: [],
+                materialItems: [],
+                photos: [],
+                signature: ''
+            };
+        }
+
+        let jobs = [createEmptyJob(1)];
+        let activeJobIndex = 0;
+        let draft = jobs[0];
+
+        // ==========================================
+        // INITIALISIERUNG & MIGRATION ALTER DATEN
+        // ==========================================
+        window.onload = function () {
+            migrateOlderVersionsIfNeeded();
+            loadSettings();
+            loadJobs();
+            initSignaturePad();
+            applySettingsToUI();
+            renderJobTabs();
+            loadDraftIntoUI();
+        };
+
+        function migrateOlderVersionsIfNeeded() {
+            const suffixes = ['v4', 'v3', 'v2', 'v1'];
+            for (const s of suffixes) {
+                if (!localStorage.getItem(STORAGE_SETTINGS) && localStorage.getItem(`galabau_settings_${s}`)) {
+                    localStorage.setItem(STORAGE_SETTINGS, localStorage.getItem(`galabau_settings_${s}`));
+                }
+                if (!localStorage.getItem(STORAGE_JOBS) && localStorage.getItem(`galabau_jobs_${s}`)) {
+                    localStorage.setItem(STORAGE_JOBS, localStorage.getItem(`galabau_jobs_${s}`));
+                }
+                if (!localStorage.getItem(STORAGE_HISTORY) && localStorage.getItem(`galabau_history_${s}`)) {
+                    localStorage.setItem(STORAGE_HISTORY, localStorage.getItem(`galabau_history_${s}`));
+                }
+            }
+        }
+
+        function markSavedNow() {
+            const el = document.getElementById('save-status-text');
+            if (!el) return;
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            el.textContent = `✓ Gespeichert (${hh}:${mm})`;
+        }
+
+        function loadSettings() {
+            try {
+                const raw = localStorage.getItem(STORAGE_SETTINGS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    settings = { ...settings, ...parsed };
+                }
+            } catch (e) {
+                console.error('Einstellungen konnten nicht geladen werden:', e);
+            }
+        }
+
+        function loadJobs() {
+            try {
+                const rawJobs = localStorage.getItem(STORAGE_JOBS);
+                if (rawJobs) {
+                    const parsed = JSON.parse(rawJobs);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        jobs = parsed;
+                    }
+                }
+                const savedIdx = parseInt(localStorage.getItem(STORAGE_ACTIVE_JOB) || '0', 10);
+                activeJobIndex = (savedIdx >= 0 && savedIdx < jobs.length) ? savedIdx : 0;
+                draft = jobs[activeJobIndex];
+            } catch (e) {
+                jobs = [createEmptyJob(1)];
+                activeJobIndex = 0;
+                draft = jobs[0];
+            }
+        }
+
+        function saveDraft() {
+            try {
+                jobs[activeJobIndex] = draft;
+                localStorage.setItem(STORAGE_JOBS, JSON.stringify(jobs));
+                localStorage.setItem(STORAGE_ACTIVE_JOB, String(activeJobIndex));
+                markSavedNow();
+            } catch (e) {
+                showToast('Hinweis: Speicher fast voll (bitte weniger Fotos nutzen)', 'bg-amber-600');
+            }
+        }
+
+        // ==========================================
+        // DATENSICHERUNG (BACKUP EXPORT & IMPORT)
+        // ==========================================
+        function exportFullBackup() {
+            try {
+                const backupData = {
+                    version: 2,
+                    exportedAt: new Date().toISOString(),
+                    settings: settings,
+                    jobs: jobs,
+                    history: getHistory()
+                };
+                const jsonStr = JSON.stringify(backupData, null, 2);
+                const blob = new Blob([jsonStr], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Baustellenzettel_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                showToast('Backup-Datei gesichert!', 'bg-blue-800');
+            } catch (e) {
+                showToast('Fehler beim Erstellen des Backups', 'bg-red-600');
+            }
+        }
+
+        function importFullBackup(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (data.settings) {
+                        settings = { ...settings, ...data.settings };
+                        localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+                    }
+                    if (Array.isArray(data.jobs) && data.jobs.length > 0) {
+                        jobs = data.jobs;
+                        activeJobIndex = 0;
+                        draft = jobs[0];
+                        localStorage.setItem(STORAGE_JOBS, JSON.stringify(jobs));
+                        localStorage.setItem(STORAGE_ACTIVE_JOB, '0');
+                    }
+                    if (Array.isArray(data.history)) {
+                        localStorage.setItem(STORAGE_HISTORY, JSON.stringify(data.history));
+                    }
+                    applySettingsToUI();
+                    renderSavedCustomersList();
+                    renderJobTabs();
+                    loadDraftIntoUI();
+                    markSavedNow();
+                    showToast('Backup erfolgreich wiederhergestellt!', 'bg-green-700');
+                } catch (err) {
+                    showToast('Ungültige Backup-Datei!', 'bg-red-600');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        // ==========================================
+        // MEHRERE BAUSTELLEN (TAGESPLAN-TABS)
+        // ==========================================
+        function renderJobTabs() {
+            const container = document.getElementById('job-tabs-list');
+            if (!container) return;
+            container.innerHTML = '';
+
+            jobs.forEach((job, idx) => {
+                const isActive = idx === activeJobIndex;
+                const title = job.customerName && job.customerName.trim()
+                    ? `${idx + 1}. ${job.customerName.trim()}`
+                    : `Baustelle ${idx + 1}`;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = isActive
+                    ? 'px-3.5 py-2 rounded-xl bg-green-700 text-white text-xs font-bold shrink-0 shadow-sm'
+                    : 'px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold shrink-0';
+                btn.textContent = title;
+                btn.onclick = () => switchJobTab(idx);
+                container.appendChild(btn);
+            });
+        }
+
+        function switchJobTab(index) {
+            if (index < 0 || index >= jobs.length) return;
+            saveDraft();
+            activeJobIndex = index;
+            draft = jobs[activeJobIndex];
+            localStorage.setItem(STORAGE_ACTIVE_JOB, String(activeJobIndex));
+            renderJobTabs();
+            loadDraftIntoUI();
+        }
+
+        function addNewJobSheet() {
+            saveDraft();
+            const newJob = createEmptyJob(jobs.length + 1);
+            jobs.push(newJob);
+            activeJobIndex = jobs.length - 1;
+            draft = jobs[activeJobIndex];
+            saveDraft();
+            renderJobTabs();
+            loadDraftIntoUI();
+            showToast(`Baustelle ${jobs.length} angelegt`, 'bg-green-700');
+        }
+
+        function deleteCurrentJobAsk() {
+            openConfirmModal(
+                'Aktuellen Zettel löschen?',
+                'Möchtest du diesen Baustellenzettel wirklich komplett entfernen?',
+                () => {
+                    if (jobs.length <= 1) {
+                        jobs[0] = createEmptyJob(1);
+                        activeJobIndex = 0;
+                        draft = jobs[0];
+                    } else {
+                        jobs.splice(activeJobIndex, 1);
+                        activeJobIndex = Math.max(0, activeJobIndex - 1);
+                        draft = jobs[activeJobIndex];
+                    }
+                    saveDraft();
+                    renderJobTabs();
+                    loadDraftIntoUI();
+                    showToast('Zettel gelöscht', 'bg-gray-800');
+                }
+            );
+        }
+
+        // ==========================================
+        // FORMULAR-FELDER & UI AKTUALISIEREN
+        // ==========================================
+        function updateField(key, value) {
+            draft[key] = value;
+            saveDraft();
+            if (key === 'customerName') {
+                renderJobTabs();
+            }
+            recalculateTimes();
+        }
+
+        function loadDraftIntoUI() {
+            document.getElementById('customer-name').value = draft.customerName || '';
+            document.getElementById('work-date').value = draft.date || new Date().toISOString().split('T')[0];
+            document.getElementById('customer-address').value = draft.address || '';
+            document.getElementById('chef-instructions').value = draft.chefInstructions || '';
+
+            document.getElementById('time-depart-company').value = draft.departCompany || '';
+            document.getElementById('time-arrive-site').value = draft.arriveSite || '';
+            document.getElementById('time-work-start').value = draft.workStart || '';
+            document.getElementById('time-work-end').value = draft.workEnd || '';
+            document.getElementById('pause-breakfast').value = draft.pauseBreakfast ?? 15;
+            document.getElementById('pause-lunch').value = draft.pauseLunch ?? 30;
+            document.getElementById('time-depart-site').value = draft.departSite || '';
+            document.getElementById('time-arrive-company').value = draft.arriveCompany || '';
+
+            document.getElementById('work-notes').value = draft.notes || '';
+
+            renderSelectedWorkers();
+            renderQuickWorkers();
+            renderQuickWaste();
+            renderWasteRows();
+            renderQuickMaterials();
+            renderMaterialRows();
+            renderPhotos();
+            loadSignatureFromDraft();
+            recalculateTimes();
+        }
+
+        function applySettingsToUI() {
+            document.getElementById('header-company-name').textContent = settings.companyName || 'GaLaBau Digital';
+            const logoWrap = document.getElementById('header-logo-wrapper');
+            if (logoWrap) {
+                if (settings.companyLogo) {
+                    logoWrap.innerHTML = `<img src="${settings.companyLogo}" alt="Logo" class="w-full h-full object-contain bg-white p-0.5">`;
+                } else {
+                    logoWrap.innerHTML = `<svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 21c3-7 9-12 16-14-2 7-7 13-14 16-1-1-1.5-1.5-2-2z"/><path stroke-linecap="round" stroke-linejoin="round" d="M4 21l7-7"/></svg>`;
+                }
+            }
+            renderQuickWorkers();
+            renderQuickTasks();
+            renderQuickWaste();
+            renderQuickMaterials();
+        }
+
+        // ==========================================
+        // MITARBEITER
+        // ==========================================
+        function renderQuickWorkers() {
+            const box = document.getElementById('quick-workers-list');
+            if (!box) return;
+            box.innerHTML = '';
+            (settings.defaultWorkers || []).forEach(name => {
+                const isSelected = (draft.workers || []).includes(name);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = isSelected
+                    ? 'px-3 py-1.5 rounded-xl bg-green-700 text-white text-xs font-bold shadow-sm'
+                    : 'px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-green-100 text-gray-700 text-xs font-semibold';
+                btn.textContent = isSelected ? `✓ ${name}` : `+ ${name}`;
+                btn.onclick = () => toggleWorker(name);
+                box.appendChild(btn);
+            });
+        }
+
+        function toggleWorker(name) {
+            if (!Array.isArray(draft.workers)) draft.workers = [];
+            const idx = draft.workers.indexOf(name);
+            if (idx >= 0) {
+                draft.workers.splice(idx, 1);
+            } else {
+                draft.workers.push(name);
+            }
+            saveDraft();
+            renderQuickWorkers();
+            renderSelectedWorkers();
+            recalculateTimes();
+        }
+
+        function addCustomWorker() {
+            const input = document.getElementById('custom-worker-input');
+            const name = input.value.trim();
+            if (!name) return;
+            if (!Array.isArray(draft.workers)) draft.workers = [];
+            if (!draft.workers.includes(name)) {
+                draft.workers.push(name);
+            }
+            input.value = '';
+            saveDraft();
+            renderQuickWorkers();
+            renderSelectedWorkers();
+            recalculateTimes();
+        }
+
+        function renderSelectedWorkers() {
+            const list = document.getElementById('selected-workers-list');
+            const badge = document.getElementById('worker-count-badge');
+            const workers = draft.workers || [];
+            badge.textContent = `${workers.length} Mitarbeiter`;
+            list.innerHTML = '';
+
+            workers.forEach(w => {
+                const tag = document.createElement('span');
+                tag.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-100 text-green-900 text-xs font-bold';
+                tag.innerHTML = `<span>👷 ${escapeHTML(w)}</span><button type="button" class="text-green-700 hover:text-red-600 font-extrabold ml-1">✕</button>`;
+                tag.querySelector('button').onclick = () => toggleWorker(w);
+                list.appendChild(tag);
+            });
+        }
+
+        // ==========================================
+        // ZEITBERECHNUNG
+        // ==========================================
+        function setNow(fieldKey, inputId) {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            const val = `${hh}:${mm}`;
+            document.getElementById(inputId).value = val;
+            updateField(fieldKey, val);
+        }
+
+        function setPause(fieldKey, inputId, minutes) {
+            document.getElementById(inputId).value = minutes;
+            updateField(fieldKey, minutes);
+        }
+
+        function diffMinutes(startStr, endStr) {
+            if (!startStr || !endStr) return 0;
+            const [sh, sm] = startStr.split(':').map(Number);
+            const [eh, em] = endStr.split(':').map(Number);
+            if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) return 0;
+            let diff = (eh * 60 + em) - (sh * 60 + sm);
+            if (diff < 0) diff += 24 * 60;
+            return diff;
+        }
+
+        function formatMinutes(mins) {
+            const m = Math.max(0, Math.round(mins));
+            const h = Math.floor(m / 60);
+            const rem = String(m % 60).padStart(2, '0');
+            return `${h}:${rem} Std.`;
+        }
+
+        function calculateMetrics(jobObj) {
+            const driveToMins = diffMinutes(jobObj.departCompany, jobObj.arriveSite);
+            const driveBackMins = diffMinutes(jobObj.departSite, jobObj.arriveCompany);
+            const totalDriveMins = driveToMins + driveBackMins;
+
+            const rawWorkMins = diffMinutes(jobObj.workStart, jobObj.workEnd);
+            const pauseTotal = (Number(jobObj.pauseBreakfast) || 0) + (Number(jobObj.pauseLunch) || 0);
+            const netWorkMins = rawWorkMins > 0 ? Math.max(0, rawWorkMins - pauseTotal) : 0;
+
+            const workerCount = Math.max(1, (jobObj.workers || []).length);
+            const actualWorkers = (jobObj.workers || []).length;
+            const manMinutes = actualWorkers > 0 ? netWorkMins * actualWorkers : netWorkMins;
+            const manHoursDecimal = manMinutes / 60;
+
+            return {
+                driveToMins,
+                driveBackMins,
+                totalDriveMins,
+                netWorkMins,
+                pauseTotal,
+                manMinutes,
+                manHoursDecimal,
+                workerCount
+            };
+        }
+
+        function recalculateTimes() {
+            const m = calculateMetrics(draft);
+            document.getElementById('drive-to-duration').textContent = formatMinutes(m.driveToMins);
+            document.getElementById('drive-back-duration').textContent = formatMinutes(m.driveBackMins);
+            document.getElementById('work-net-duration').textContent = `${formatMinutes(m.netWorkMins)} (Netto)`;
+
+            document.getElementById('summary-drive').textContent = formatMinutes(m.totalDriveMins);
+            document.getElementById('summary-work').textContent = formatMinutes(m.netWorkMins);
+            document.getElementById('summary-manhours').textContent = formatMinutes(m.manMinutes);
+
+            const rate = Number(settings.hourlyRate) || 55;
+            const totalNetEuro = m.manHoursDecimal * rate;
+            document.getElementById('chef-calc-hours').textContent = `${m.manHoursDecimal.toFixed(2).replace('.', ',')} Std.`;
+            document.getElementById('chef-calc-rate').textContent = `${rate.toFixed(2).replace('.', ',')} €`;
+            document.getElementById('chef-calc-total').textContent = `${totalNetEuro.toFixed(2).replace('.', ',')} €`;
+        }
+
+        // ==========================================
+        // TÄTIGKEITEN
+        // ==========================================
+        function renderQuickTasks() {
+            const box = document.getElementById('quick-tasks-list');
+            if (!box) return;
+            box.innerHTML = '';
+            (settings.quickTasks || []).forEach(task => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-green-100 text-xs font-semibold text-gray-700';
+                btn.textContent = `+ ${task}`;
+                btn.onclick = () => {
+                    const ta = document.getElementById('work-notes');
+                    const cur = ta.value.trim();
+                    ta.value = cur ? `${cur}, ${task}` : task;
+                    updateField('notes', ta.value);
+                };
+                box.appendChild(btn);
+            });
+        }
+
+        // ==========================================
+        // MÜLL & ENTSORGUNG
+        // ==========================================
+        function renderQuickWaste() {
+            const box = document.getElementById('quick-waste-list');
+            if (!box) return;
+            box.innerHTML = '';
+            (settings.wasteTypes || []).forEach(type => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-green-100 text-xs font-semibold text-gray-700';
+                btn.textContent = `+ ${type}`;
+                btn.onclick = () => addWasteRow(type);
+                box.appendChild(btn);
+            });
+
+            if (Array.isArray(draft.wasteItems) && draft.wasteItems.length > 0) {
+                const clearBtn = document.createElement('button');
+                clearBtn.type = 'button';
+                clearBtn.className = 'px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 border border-red-200';
+                clearBtn.textContent = 'Alle Müll-Zeilen löschen';
+                clearBtn.onclick = clearAllWasteRows;
+                box.appendChild(clearBtn);
+            }
+        }
+
+        function addWasteRow(defaultType = null) {
+            const fallbackType = (settings.wasteTypes && settings.wasteTypes[0]) || 'Grünschnitt';
+            if (!Array.isArray(draft.wasteItems)) draft.wasteItems = [];
+            draft.wasteItems.push({ type: defaultType || fallbackType, amount: '', unit: 'm³' });
+            saveDraft();
+            renderWasteRows();
+            renderQuickWaste();
+        }
+
+        function removeWasteRow(index) {
+            if (!Array.isArray(draft.wasteItems)) return;
+            draft.wasteItems.splice(index, 1);
+            saveDraft();
+            renderWasteRows();
+            renderQuickWaste();
+            showToast('Müll-Zeile entfernt', 'bg-gray-800');
+        }
+
+        function clearAllWasteRows() {
+            draft.wasteItems = [];
+            saveDraft();
+            renderWasteRows();
+            renderQuickWaste();
+            showToast('Alle Müll-Zeilen entfernt', 'bg-gray-800');
+        }
+
+        function renderWasteRows() {
+            const list = document.getElementById('waste-list');
+            if (!list) return;
+            list.innerHTML = '';
+            const baseTypes = (settings.wasteTypes && settings.wasteTypes.length)
+                ? [...settings.wasteTypes]
+                : ['Grünschnitt', 'Gehölze', 'Splitt', 'Bauschutt', 'Sonstiges'];
+
+            (draft.wasteItems || []).forEach((item, idx) => {
+                const rowTypes = [...baseTypes];
+                if (item.type && !rowTypes.includes(item.type)) {
+                    rowTypes.push(item.type);
+                }
+
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 bg-gray-50 p-2 rounded-xl border border-gray-200';
+
+                const select = document.createElement('select');
+                select.className = 'flex-1 min-w-0 bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-sm font-medium focus:outline-none focus:border-green-600';
+                rowTypes.forEach(t => {
+                    const opt = document.createElement('option');
+                    opt.value = t;
+                    opt.textContent = t;
+                    if (item.type === t) opt.selected = true;
+                    select.appendChild(opt);
+                });
+                select.onchange = (e) => {
+                    draft.wasteItems[idx].type = e.target.value;
+                    saveDraft();
+                };
+
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.inputMode = 'decimal';
+                input.placeholder = 'Menge';
+                input.value = item.amount || '';
+                input.className = 'w-20 bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:border-green-600';
+                input.oninput = (e) => {
+                    draft.wasteItems[idx].amount = e.target.value;
+                    saveDraft();
+                };
+
+                const unitSelect = document.createElement('select');
+                unitSelect.className = 'bg-white border border-gray-300 rounded-lg px-2 py-2 text-sm font-medium focus:outline-none focus:border-green-600';
+                ['m³', 't', 'Säcke', 'Stück', 'Fuhren'].forEach(u => {
+                    const opt = document.createElement('option');
+                    opt.value = u;
+                    opt.textContent = u;
+                    if ((item.unit || 'm³') === u) opt.selected = true;
+                    unitSelect.appendChild(opt);
+                });
+                unitSelect.onchange = (e) => {
+                    draft.wasteItems[idx].unit = e.target.value;
+                    saveDraft();
+                };
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.title = 'Müll-Zeile löschen';
+                delBtn.className = 'w-9 h-9 shrink-0 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold flex items-center justify-center border border-red-200 active:scale-95 transition';
+                delBtn.textContent = '✕';
+                delBtn.onclick = () => removeWasteRow(idx);
+
+                row.appendChild(select);
+                row.appendChild(input);
+                row.appendChild(unitSelect);
+                row.appendChild(delBtn);
+                list.appendChild(row);
+            });
+        }
+
+        // ==========================================
+        // MATERIAL & MASCHINEN (OHNE PREISE)
+        // ==========================================
+        function renderQuickMaterials() {
+            const box = document.getElementById('quick-material-list');
+            if (!box) return;
+            box.innerHTML = '';
+            (settings.quickMaterials || []).forEach(mat => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-green-100 text-xs font-semibold text-gray-700';
+                btn.textContent = `+ ${mat}`;
+                btn.onclick = () => addMaterialRow(mat);
+                box.appendChild(btn);
+            });
+        }
+
+        function addMaterialRow(defaultName = '') {
+            if (!Array.isArray(draft.materialItems)) draft.materialItems = [];
+            draft.materialItems.push({ name: defaultName, amount: '1', unit: 'Stück' });
+            saveDraft();
+            renderMaterialRows();
+        }
+
+        function removeMaterialRow(index) {
+            if (!Array.isArray(draft.materialItems)) return;
+            draft.materialItems.splice(index, 1);
+            saveDraft();
+            renderMaterialRows();
+        }
+
+        function renderMaterialRows() {
+            const list = document.getElementById('material-list');
+            if (!list) return;
+            list.innerHTML = '';
+
+            (draft.materialItems || []).forEach((item, idx) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 bg-gray-50 p-2 rounded-xl border border-gray-200';
+
+                const nameInput = document.createElement('input');
+                nameInput.type = 'text';
+                nameInput.placeholder = 'Maschine / Material';
+                nameInput.value = item.name || '';
+                nameInput.className = 'flex-1 min-w-0 bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-sm font-medium focus:outline-none focus:border-green-600';
+                nameInput.oninput = (e) => {
+                    draft.materialItems[idx].name = e.target.value;
+                    saveDraft();
+                };
+
+                const amountInput = document.createElement('input');
+                amountInput.type = 'text';
+                amountInput.inputMode = 'decimal';
+                amountInput.placeholder = 'Menge';
+                amountInput.value = item.amount || '';
+                amountInput.className = 'w-16 bg-white border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:border-green-600';
+                amountInput.oninput = (e) => {
+                    draft.materialItems[idx].amount = e.target.value;
+                    saveDraft();
+                };
+
+                const unitSelect = document.createElement('select');
+                unitSelect.className = 'bg-white border border-gray-300 rounded-lg px-2 py-2 text-sm font-medium focus:outline-none focus:border-green-600';
+                ['Stück', 'Std.', 'Tage', 'Säcke', 'm³', 't', 'Liter'].forEach(u => {
+                    const opt = document.createElement('option');
+                    opt.value = u;
+                    opt.textContent = u;
+                    if ((item.unit || 'Stück') === u) opt.selected = true;
+                    unitSelect.appendChild(opt);
+                });
+                unitSelect.onchange = (e) => {
+                    draft.materialItems[idx].unit = e.target.value;
+                    saveDraft();
+                };
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'w-9 h-9 shrink-0 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold flex items-center justify-center border border-red-200';
+                delBtn.textContent = '✕';
+                delBtn.onclick = () => removeMaterialRow(idx);
+
+                row.appendChild(nameInput);
+                row.appendChild(amountInput);
+                row.appendChild(unitSelect);
+                row.appendChild(delBtn);
+                list.appendChild(row);
+            });
+        }
+
+        // ==========================================
+        // FOTOS
+        // ==========================================
+        function handlePhotoUpload(event) {
+            const files = Array.from(event.target.files || []);
+            if (!files.length) return;
+
+            files.forEach(file => {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    const img = new Image();
+                    img.onload = function () {
+                        const canvas = document.createElement('canvas');
+                        const maxDim = 900;
+                        let w = img.width;
+                        let h = img.height;
+                        if (w > maxDim || h > maxDim) {
+                            if (w > h) {
+                                h = Math.round((h * maxDim) / w);
+                                w = maxDim;
+                            } else {
+                                w = Math.round((w * maxDim) / h);
+                                h = maxDim;
+                            }
+                        }
+                        canvas.width = w;
+                        canvas.height = h;
+                        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                        const compressed = canvas.toDataURL('image/jpeg', 0.72);
+                        if (!Array.isArray(draft.photos)) draft.photos = [];
+                        draft.photos.push(compressed);
+                        saveDraft();
+                        renderPhotos();
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+            event.target.value = '';
+        }
+
+        function removePhoto(idx) {
+            draft.photos.splice(idx, 1);
+            saveDraft();
+            renderPhotos();
+        }
+
+        function renderPhotos() {
+            const grid = document.getElementById('photo-preview-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            (draft.photos || []).forEach((src, idx) => {
+                const wrap = document.createElement('div');
+                wrap.className = 'relative aspect-square rounded-xl overflow-hidden border border-gray-200 bg-gray-100';
+                wrap.innerHTML = `
+                    <img src="${src}" class="w-full h-full object-cover" alt="Foto">
+                    <button type="button" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold shadow">✕</button>
+                `;
+                wrap.querySelector('button').onclick = () => removePhoto(idx);
+                grid.appendChild(wrap);
+            });
+        }
+
+        // ==========================================
+        // UNTERSCHRIFT (TOUCH & MAUS)
+        // ==========================================
+        let sigCanvas, sigCtx, isDrawing = false;
+
+        function initSignaturePad() {
+            sigCanvas = document.getElementById('signature-canvas');
+            if (!sigCanvas) return;
+            sigCtx = sigCanvas.getContext('2d');
+
+            function resizeCanvas() {
+                const rect = sigCanvas.getBoundingClientRect();
+                const ratio = Math.max(window.devicePixelRatio || 1, 1);
+                sigCanvas.width = rect.width * ratio;
+                sigCanvas.height = rect.height * ratio;
+                sigCtx.scale(ratio, ratio);
+                sigCtx.lineWidth = 2.5;
+                sigCtx.lineCap = 'round';
+                sigCtx.lineJoin = 'round';
+                sigCtx.strokeStyle = '#111827';
+                loadSignatureFromDraft();
+            }
+
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+
+            const getPos = (e) => {
+                const rect = sigCanvas.getBoundingClientRect();
+                const touch = e.touches ? e.touches[0] : e;
+                return {
+                    x: touch.clientX - rect.left,
+                    y: touch.clientY - rect.top
+                };
+            };
+
+            const startDraw = (e) => {
+                isDrawing = true;
+                const pos = getPos(e);
+                sigCtx.beginPath();
+                sigCtx.moveTo(pos.x, pos.y);
+            };
+
+            const moveDraw = (e) => {
+                if (!isDrawing) return;
+                if (e.cancelable) e.preventDefault();
+                const pos = getPos(e);
+                sigCtx.lineTo(pos.x, pos.y);
+                sigCtx.stroke();
+            };
+
+            const endDraw = () => {
+                if (!isDrawing) return;
+                isDrawing = false;
+                draft.signature = sigCanvas.toDataURL('image/png');
+                saveDraft();
+            };
+
+            sigCanvas.addEventListener('mousedown', startDraw);
+            sigCanvas.addEventListener('mousemove', moveDraw);
+            window.addEventListener('mouseup', endDraw);
+
+            sigCanvas.addEventListener('touchstart', startDraw, { passive: true });
+            sigCanvas.addEventListener('touchmove', moveDraw, { passive: false });
+            sigCanvas.addEventListener('touchend', endDraw);
+        }
+
+        function clearSignature() {
+            if (!sigCanvas || !sigCtx) return;
+            const rect = sigCanvas.getBoundingClientRect();
+            sigCtx.clearRect(0, 0, rect.width, rect.height);
+            draft.signature = '';
+            saveDraft();
+        }
+
+        function loadSignatureFromDraft() {
+            if (!sigCanvas || !sigCtx) return;
+            const rect = sigCanvas.getBoundingClientRect();
+            sigCtx.clearRect(0, 0, rect.width, rect.height);
+            if (draft.signature) {
+                const img = new Image();
+                img.onload = () => {
+                    sigCtx.drawImage(img, 0, 0, rect.width, rect.height);
+                };
+                img.src = draft.signature;
+            }
+        }
+
+        // ==========================================
+        // CHEF-PIN & EINSTELLUNGEN
+        // ==========================================
+        function handleChefSettingsClick() {
+            if (chefUnlocked) {
+                openSettingsModal();
+            } else {
+                document.getElementById('pin-input').value = '';
+                document.getElementById('pin-error').classList.add('hidden');
+                document.getElementById('pin-modal').classList.remove('hidden');
+                document.getElementById('pin-modal').classList.add('flex');
+                setTimeout(() => document.getElementById('pin-input').focus(), 100);
+            }
+        }
+
+        function closePinModal() {
+            document.getElementById('pin-modal').classList.add('hidden');
+            document.getElementById('pin-modal').classList.remove('flex');
+        }
+
+        function verifyPin() {
+            const entered = document.getElementById('pin-input').value.trim();
+            const correct = String(settings.chefPin || '1234');
+            if (entered === correct) {
+                chefUnlocked = true;
+                closePinModal();
+                document.getElementById('chef-lock-icon').textContent = '🔓';
+                document.getElementById('chef-sevdesk-panel').classList.remove('hidden');
+                recalculateTimes();
+                showToast('Chef-Bereich freigeschaltet', 'bg-blue-800');
+                openSettingsModal();
+            } else {
+                document.getElementById('pin-error').classList.remove('hidden');
+            }
+        }
+
+        function lockChefMode() {
+            chefUnlocked = false;
+            document.getElementById('chef-lock-icon').textContent = '🔒';
+            document.getElementById('chef-sevdesk-panel').classList.add('hidden');
+            showToast('Chef-Bereich gesperrt', 'bg-gray-800');
+        }
+
+        function openSettingsModal() {
+            document.getElementById('set-company').value = settings.companyName || '';
+            document.getElementById('set-email').value = settings.recipientEmail || '';
+            document.getElementById('set-cc-email').value = settings.ccEmail || '';
+            document.getElementById('set-rate').value = settings.hourlyRate ?? 55;
+            document.getElementById('set-pin').value = settings.chefPin || '1234';
+            document.getElementById('set-workers').value = (settings.defaultWorkers || []).join(', ');
+            document.getElementById('set-tasks').value = (settings.quickTasks || []).join(', ');
+            document.getElementById('set-materials').value = (settings.quickMaterials || []).join(', ');
+            document.getElementById('set-waste').value = (settings.wasteTypes || []).join(', ');
+            renderSavedCustomersList();
+
+            document.getElementById('settings-modal').classList.remove('hidden');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settings-modal').classList.add('hidden');
+        }
+
+        // ==========================================
+        // KUNDEN-STAMMDATEN (SPEICHERN, SUCHEN, LÖSCHEN)
+        // ==========================================
+        function addSavedCustomer() {
+            const nameInput = document.getElementById('new-saved-cust-name');
+            const addrInput = document.getElementById('new-saved-cust-addr');
+            const name = nameInput.value.trim();
+            const address = addrInput.value.trim();
+            if (!name) {
+                showToast('Bitte einen Kundennamen eingeben', 'bg-red-600');
+                return;
+            }
+            if (!Array.isArray(settings.savedCustomers)) settings.savedCustomers = [];
+            settings.savedCustomers.push({
+                id: 'cust_' + Date.now(),
+                name,
+                address
+            });
+            settings.savedCustomers.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+            nameInput.value = '';
+            addrInput.value = '';
+            try {
+                localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+                markSavedNow();
+            } catch (e) {}
+            renderSavedCustomersList();
+            showToast(`Kunde „${name}“ gespeichert`, 'bg-green-700');
+        }
+
+        function deleteSavedCustomer(id) {
+            settings.savedCustomers = (settings.savedCustomers || []).filter(c => c.id !== id);
+            try {
+                localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+                markSavedNow();
+            } catch (e) {}
+            renderSavedCustomersList();
+            showToast('Kunde gelöscht', 'bg-gray-800');
+        }
+
+        function renderSavedCustomersList() {
+            const list = document.getElementById('saved-customers-list');
+            if (!list) return;
+            const customers = settings.savedCustomers || [];
+            if (!customers.length) {
+                list.innerHTML = '<p class="text-xs text-gray-400 italic py-1">Noch keine Stammkunden hinterlegt.</p>';
+                return;
+            }
+            list.innerHTML = '';
+            customers.forEach(c => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2';
+                row.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="text-xs font-bold text-gray-900 truncate">${escapeHTML(c.name)}</div>
+                        <div class="text-[11px] text-gray-500 truncate">${escapeHTML(c.address || 'Keine Straße hinterlegt')}</div>
+                    </div>
+                    <button type="button" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold shrink-0">Löschen</button>
+                `;
+                row.querySelector('button').onclick = () => deleteSavedCustomer(c.id);
+                list.appendChild(row);
+            });
+        }
+
+        function getAllKnownCustomers() {
+            const map = new Map();
+            (settings.savedCustomers || []).forEach(c => {
+                if (c.name) map.set(c.name.toLowerCase(), { name: c.name, address: c.address || '', isSaved: true });
+            });
+            getHistory().forEach(h => {
+                if (h.customerName && !map.has(h.customerName.toLowerCase())) {
+                    map.set(h.customerName.toLowerCase(), { name: h.customerName, address: h.address || '', isSaved: false });
+                }
+            });
+            return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+        }
+
+        function handleCustomerInput(val) {
+            updateField('customerName', val);
+            filterCustomerDropdown(val);
+        }
+
+        function filterCustomerDropdown(query) {
+            const box = document.getElementById('customer-autocomplete-box');
+            if (!box) return;
+            const q = (query || '').trim().toLowerCase();
+            if (!q) {
+                box.classList.add('hidden');
+                return;
+            }
+
+            const all = getAllKnownCustomers();
+            const startsWith = all.filter(c => c.name.toLowerCase().startsWith(q));
+            const contains = all.filter(c => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q));
+            const matches = [...startsWith, ...contains];
+
+            if (!matches.length) {
+                box.classList.add('hidden');
+                return;
+            }
+
+            box.innerHTML = '';
+            matches.forEach(c => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'w-full text-left px-3 py-2.5 hover:bg-green-50 active:bg-green-100 transition block';
+                item.innerHTML = `
+                    <div class="text-sm font-bold text-gray-900">${escapeHTML(c.name)}</div>
+                    ${c.address ? `<div class="text-xs text-gray-500">📍 ${escapeHTML(c.address)}</div>` : ''}
+                `;
+                item.onclick = () => {
+                    document.getElementById('customer-name').value = c.name;
+                    updateField('customerName', c.name);
+                    if (c.address) {
+                        document.getElementById('customer-address').value = c.address;
+                        updateField('address', c.address);
+                    }
+                    box.classList.add('hidden');
+                };
+                box.appendChild(item);
+            });
+            box.classList.remove('hidden');
+        }
+
+        document.addEventListener('click', function (e) {
+            const box = document.getElementById('customer-autocomplete-box');
+            const input = document.getElementById('customer-name');
+            if (box && input && !box.contains(e.target) && e.target !== input) {
+                box.classList.add('hidden');
+            }
+        });
+
+        function handleLogoUpload(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                const img = new Image();
+                img.onload = function () {
+                    const canvas = document.createElement('canvas');
+                    const maxDim = 240;
+                    let w = img.width, h = img.height;
+                    if (w > maxDim || h > maxDim) {
+                        if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+                        else { w = Math.round((w * maxDim) / h); h = maxDim; }
+                    }
+                    canvas.width = w;
+                    canvas.height = h;
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    settings.companyLogo = canvas.toDataURL('image/png');
+                    showToast('Logo geladen – bitte Speichern drücken', 'bg-green-700');
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function removeCompanyLogo() {
+            settings.companyLogo = '';
+            showToast('Logo entfernt – bitte Speichern drücken', 'bg-gray-800');
+        }
+
+        function splitCommaList(val) {
+            return val.split(',').map(s => s.trim()).filter(Boolean);
+        }
+
+        function saveSettings() {
+            settings.companyName = document.getElementById('set-company').value.trim() || 'GaLaBau Digital';
+            settings.recipientEmail = document.getElementById('set-email').value.trim();
+            settings.ccEmail = document.getElementById('set-cc-email').value.trim();
+            settings.hourlyRate = parseFloat(document.getElementById('set-rate').value) || 55;
+            settings.chefPin = document.getElementById('set-pin').value.trim() || '1234';
+
+            settings.defaultWorkers = splitCommaList(document.getElementById('set-workers').value);
+            settings.quickTasks = splitCommaList(document.getElementById('set-tasks').value);
+            settings.quickMaterials = splitCommaList(document.getElementById('set-materials').value);
+            settings.wasteTypes = splitCommaList(document.getElementById('set-waste').value);
+
+            try {
+                localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+                markSavedNow();
+            } catch (e) {
+                console.error('Fehler beim Speichern der Einstellungen:', e);
+            }
+
+            applySettingsToUI();
+            renderWasteRows();
+            recalculateTimes();
+            closeSettingsModal();
+            showToast('Einstellungen gespeichert', 'bg-green-700');
+        }
+
+        // ==========================================
+        // VERLAUF, SAMMELRECHNUNG & EXCEL-EXPORT
+        // ==========================================
+        function getHistory() {
+            try {
+                return JSON.parse(localStorage.getItem(STORAGE_HISTORY) || '[]');
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function saveCurrentToHistory() {
+            if (!draft.customerName || !draft.customerName.trim()) {
+                showToast('Bitte zuerst einen Kundennamen eintragen!', 'bg-red-600');
+                return;
+            }
+            const history = getHistory();
+            const copy = JSON.parse(JSON.stringify(draft));
+            copy.savedAt = new Date().toISOString();
+            copy.historyId = 'hist_' + Date.now();
+            history.unshift(copy);
+            try {
+                localStorage.setItem(STORAGE_HISTORY, JSON.stringify(history));
+                markSavedNow();
+                showToast('Baustellenzettel im Verlauf gespeichert!', 'bg-green-700');
+            } catch (e) {
+                showToast('Speicher voll – bitte alte Einträge mit Fotos löschen', 'bg-red-600');
+            }
+        }
+
+        function openHistoryModal() {
+            selectedHistoryIds.clear();
+            const chefTools = document.getElementById('history-chef-tools');
+            if (chefUnlocked) {
+                chefTools.classList.remove('hidden');
+            } else {
+                chefTools.classList.add('hidden');
+            }
+            renderHistoryList();
+            document.getElementById('history-modal').classList.remove('hidden');
+        }
+
+        function closeHistoryModal() {
+            document.getElementById('history-modal').classList.add('hidden');
+        }
+
+        function renderHistoryList() {
+            const list = document.getElementById('history-list');
+            const history = getHistory();
+            document.getElementById('selected-count-badge').textContent = `${selectedHistoryIds.size} ausgewählt`;
+
+            if (!history.length) {
+                list.innerHTML = '<p class="text-sm text-gray-500 text-center py-6">Noch keine Zettel im Verlauf gespeichert.</p>';
+                return;
+            }
+
+            list.innerHTML = '';
+            history.forEach((item, idx) => {
+                const m = calculateMetrics(item);
+                const card = document.createElement('div');
+                card.className = 'p-3 rounded-xl border border-gray-200 bg-gray-50 flex items-center justify-between gap-2';
+
+                const left = document.createElement('div');
+                left.className = 'flex items-center gap-2.5 min-w-0';
+
+                if (chefUnlocked) {
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.className = 'w-5 h-5 rounded text-blue-700';
+                    cb.checked = selectedHistoryIds.has(item.historyId);
+                    cb.onchange = (e) => {
+                        if (e.target.checked) selectedHistoryIds.add(item.historyId);
+                        else selectedHistoryIds.delete(item.historyId);
+                        document.getElementById('selected-count-badge').textContent = `${selectedHistoryIds.size} ausgewählt`;
+                    };
+                    left.appendChild(cb);
+                }
+
+                const info = document.createElement('div');
+                info.className = 'min-w-0';
+                info.innerHTML = `
+                    <div class="font-bold text-sm text-gray-900 truncate">${escapeHTML(item.customerName || 'Unbekannt')}</div>
+                    <div class="text-xs text-gray-500">${item.date || ''} • Netto: ${formatMinutes(m.netWorkMins)} • ${(item.workers || []).join(', ') || 'Keine MA'}</div>
+                `;
+                left.appendChild(info);
+
+                const actions = document.createElement('div');
+                actions.className = 'flex items-center gap-1.5 shrink-0';
+
+                const loadBtn = document.createElement('button');
+                loadBtn.type = 'button';
+                loadBtn.className = 'px-2.5 py-1.5 rounded-lg bg-green-700 text-white text-xs font-bold';
+                loadBtn.textContent = 'Laden';
+                loadBtn.onclick = () => {
+                    draft = JSON.parse(JSON.stringify(item));
+                    jobs[activeJobIndex] = draft;
+                    saveDraft();
+                    renderJobTabs();
+                    loadDraftIntoUI();
+                    closeHistoryModal();
+                    showToast('Zettel geladen', 'bg-green-700');
+                };
+                actions.appendChild(loadBtn);
+
+                if (chefUnlocked) {
+                    const delBtn = document.createElement('button');
+                    delBtn.type = 'button';
+                    delBtn.className = 'px-2.5 py-1.5 rounded-lg bg-red-100 text-red-700 text-xs font-bold';
+                    delBtn.textContent = '✕';
+                    delBtn.onclick = () => {
+                        const updated = getHistory().filter((_, i) => i !== idx);
+                        localStorage.setItem(STORAGE_HISTORY, JSON.stringify(updated));
+                        selectedHistoryIds.delete(item.historyId);
+                        renderHistoryList();
+                    };
+                    actions.appendChild(delBtn);
+                }
+
+                card.appendChild(left);
+                card.appendChild(actions);
+                list.appendChild(card);
+            });
+        }
+
+        function copyTextToClipboard(text) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+
+        function buildSevdeskTextForJob(jobObj) {
+            const m = calculateMetrics(jobObj);
+            const rate = Number(settings.hourlyRate) || 55;
+            const lines = [];
+            lines.push(`Leistungsdatum: ${jobObj.date || '-'} | Baustelle: ${jobObj.customerName || '-'} (${jobObj.address || '-'})`);
+            lines.push(`Mitarbeiter (${m.workerCount}): ${(jobObj.workers || []).join(', ') || '-'}`);
+            lines.push(`Arbeitszeit Netto: ${formatMinutes(m.netWorkMins)} | Mannstunden gesamt: ${m.manHoursDecimal.toFixed(2).replace('.', ',')} Std. (à ${rate.toFixed(2).replace('.', ',')} € netto = ${(m.manHoursDecimal * rate).toFixed(2).replace('.', ',')} €)`);
+            if (m.totalDriveMins > 0) {
+                lines.push(`An- & Abfahrt gesamt: ${formatMinutes(m.totalDriveMins)}`);
+            }
+            if (jobObj.notes) {
+                lines.push(`Ausgeführte Arbeiten: ${jobObj.notes}`);
+            }
+            if (jobObj.wasteItems && jobObj.wasteItems.length) {
+                const wList = jobObj.wasteItems.map(w => `${w.type}: ${w.amount || '?'} ${w.unit}`).join('; ');
+                lines.push(`Entsorgung / Müll: ${wList}`);
+            }
+            if (jobObj.materialItems && jobObj.materialItems.length) {
+                const mList = jobObj.materialItems.map(mat => `${mat.name}: ${mat.amount || '1'} ${mat.unit}`).join('; ');
+                lines.push(`Material & Maschinen: ${mList}`);
+            }
+            return lines.join('\n');
+        }
+
+        function copySevdeskInvoiceText() {
+            const text = buildSevdeskTextForJob(draft);
+            copyTextToClipboard(text);
+            showToast('Rechnungstext für sevdesk kopiert!', 'bg-blue-800');
+        }
+
+        function copyCombinedInvoiceForSevdesk() {
+            const history = getHistory();
+            const chosen = history.filter(h => selectedHistoryIds.has(h.historyId));
+            if (!chosen.length) {
+                showToast('Bitte zuerst mindestens einen Zettel anhaken!', 'bg-amber-600');
+                return;
+            }
+            let totalHours = 0;
+            const rate = Number(settings.hourlyRate) || 55;
+            const blocks = chosen.map(item => {
+                totalHours += calculateMetrics(item).manHoursDecimal;
+                return buildSevdeskTextForJob(item);
+            });
+            const header = `SAMMELRECHNUNG (${chosen.length} Einsätze) – Gesamt-Mannstunden: ${totalHours.toFixed(2).replace('.', ',')} Std. | Arbeitslohn Netto: ${(totalHours * rate).toFixed(2).replace('.', ',')} €\n====================================\n`;
+            copyTextToClipboard(header + blocks.join('\n------------------------------------\n'));
+            showToast(`${chosen.length} Zettel als Sammelrechnung kopiert!`, 'bg-blue-800');
+        }
+
+        function exportMonthlyHoursCSV() {
+            const history = getHistory();
+            if (!history.length) {
+                showToast('Keine Einträge im Verlauf vorhanden', 'bg-amber-600');
+                return;
+            }
+            const rows = [['Datum', 'Kunde', 'Mitarbeiter', 'Arbeitszeit Netto (Std)', 'Fahrtzeit (Std)', 'Pausen (Min)', 'Mannstunden (Std)']];
+            history.forEach(item => {
+                const m = calculateMetrics(item);
+                rows.push([
+                    item.date || '',
+                    `"${(item.customerName || '').replace(/"/g, '""')}"`,
+                    `"${(item.workers || []).join(', ')}"`,
+                    (m.netWorkMins / 60).toFixed(2).replace('.', ','),
+                    (m.totalDriveMins / 60).toFixed(2).replace('.', ','),
+                    String(m.pauseTotal),
+                    m.manHoursDecimal.toFixed(2).replace('.', ',')
+                ]);
+            });
+            const csvContent = '\uFEFF' + rows.map(r => r.join(';')).join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Stundenauswertung_${new Date().toISOString().slice(0, 7)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Excel / CSV Datei heruntergeladen!', 'bg-emerald-700');
+        }
+
+        // ==========================================
+        // PDF-ERSTELLUNG & E-MAIL-VERSAND
+        // ==========================================
+        function generatePDF() {
+            try {
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+                const m = calculateMetrics(draft);
+                let y = 16;
+
+                if (settings.companyLogo) {
+                    try {
+                        doc.addImage(settings.companyLogo, 'PNG', 14, 10, 18, 18);
+                        doc.setFontSize(16);
+                        doc.setFont(undefined, 'bold');
+                        doc.text(settings.companyName || 'GaLaBau Digital', 36, 18);
+                        doc.setFontSize(10);
+                        doc.setFont(undefined, 'normal');
+                        doc.text('Digitaler Baustellenzettel', 36, 24);
+                        y = 34;
+                    } catch (e) {
+                        doc.setFontSize(16);
+                        doc.setFont(undefined, 'bold');
+                        doc.text(`${settings.companyName || 'GaLaBau Digital'} – Baustellenzettel`, 14, y);
+                        y += 10;
+                    }
+                } else {
+                    doc.setFontSize(16);
+                    doc.setFont(undefined, 'bold');
+                    doc.text(`${settings.companyName || 'GaLaBau Digital'} – Baustellenzettel`, 14, y);
+                    y += 10;
+                }
+
+                doc.setFontSize(10);
+                doc.setFont(undefined, 'normal');
+                doc.text(`Kunde: ${draft.customerName || '-'}`, 14, y);
+                doc.text(`Datum: ${draft.date || '-'}`, 140, y);
+                y += 6;
+                doc.text(`Adresse: ${draft.address || '-'}`, 14, y);
+                y += 6;
+                doc.text(`Mitarbeiter: ${(draft.workers || []).join(', ') || '-'}`, 14, y);
+                y += 8;
+
+                doc.setFont(undefined, 'bold');
+                doc.text('Zeiten:', 14, y);
+                y += 6;
+                doc.setFont(undefined, 'normal');
+                doc.text(`Hinfahrt: ${draft.departCompany || '--:--'} bis ${draft.arriveSite || '--:--'} (${formatMinutes(m.driveToMins)})`, 14, y);
+                y += 5;
+                doc.text(`Baustelle: ${draft.workStart || '--:--'} bis ${draft.workEnd || '--:--'} | Pausen: ${m.pauseTotal} Min. | Netto: ${formatMinutes(m.netWorkMins)}`, 14, y);
+                y += 5;
+                doc.text(`Rückfahrt: ${draft.departSite || '--:--'} bis ${draft.arriveCompany || '--:--'} (${formatMinutes(m.driveBackMins)})`, 14, y);
+                y += 8;
+
+                doc.setFont(undefined, 'bold');
+                doc.text('Ausgeführte Arbeiten:', 14, y);
+                y += 6;
+                doc.setFont(undefined, 'normal');
+                const splitNotes = doc.splitTextToSize(draft.notes || '-', 180);
+                doc.text(splitNotes, 14, y);
+                y += splitNotes.length * 5 + 4;
+
+                if (draft.wasteItems && draft.wasteItems.length) {
+                    doc.setFont(undefined, 'bold');
+                    doc.text('Müll & Entsorgung:', 14, y);
+                    y += 5;
+                    doc.setFont(undefined, 'normal');
+                    draft.wasteItems.forEach(w => {
+                        doc.text(`- ${w.type}: ${w.amount || '-'} ${w.unit}`, 16, y);
+                        y += 5;
+                    });
+                    y += 3;
+                }
+
+                if (draft.materialItems && draft.materialItems.length) {
+                    doc.setFont(undefined, 'bold');
+                    doc.text('Material & Maschinen:', 14, y);
+                    y += 5;
+                    doc.setFont(undefined, 'normal');
+                    draft.materialItems.forEach(mat => {
+                        doc.text(`- ${mat.name}: ${mat.amount || '1'} ${mat.unit}`, 16, y);
+                        y += 5;
+                    });
+                    y += 3;
+                }
+
+                if (draft.signature) {
+                    if (y > 235) { doc.addPage(); y = 20; }
+                    y += 4;
+                    doc.setFont(undefined, 'bold');
+                    doc.text('Unterschrift:', 14, y);
+                    y += 3;
+                    doc.addImage(draft.signature, 'PNG', 14, y, 60, 24);
+                }
+
+                const safeName = (draft.customerName || 'Baustelle').replace(/[^a-zA-Z0-9_-]/g, '_');
+                doc.save(`Baustellenzettel_${safeName}_${draft.date || ''}.pdf`);
+                showToast('PDF erstellt!', 'bg-green-700');
+            } catch (err) {
+                console.error('PDF-Fehler:', err);
+                showToast('Fehler beim Erstellen des PDFs', 'bg-red-600');
+            }
+        }
+
+        function sendReportEmail() {
+            const m = calculateMetrics(draft);
+            const subject = `Baustellenzettel: ${draft.customerName || 'Baustelle'} (${draft.date || ''})`;
+            const bodyLines = [
+                `Firma: ${settings.companyName}`,
+                `Kunde: ${draft.customerName || '-'}`,
+                `Adresse: ${draft.address || '-'}`,
+                `Datum: ${draft.date || '-'}`,
+                `Mitarbeiter: ${(draft.workers || []).join(', ') || '-'}`,
+                ``,
+                `--- ZEITEN ---`,
+                `Hinfahrt: ${draft.departCompany || '--:--'} - ${draft.arriveSite || '--:--'} (${formatMinutes(m.driveToMins)})`,
+                `Arbeitszeit: ${draft.workStart || '--:--'} - ${draft.workEnd || '--:--'} (Pause: ${m.pauseTotal} Min. | Netto: ${formatMinutes(m.netWorkMins)})`,
+                `Rückfahrt: ${draft.departSite || '--:--'} - ${draft.arriveCompany || '--:--'} (${formatMinutes(m.driveBackMins)})`,
+                `Mannstunden gesamt: ${formatMinutes(m.manMinutes)}`,
+                ``,
+                `--- ARBEITEN ---`,
+                `${draft.notes || '-'}`,
+                ``,
+                `--- MÜLL & ENTSORGUNG ---`,
+                ...(draft.wasteItems && draft.wasteItems.length ? draft.wasteItems.map(w => `- ${w.type}: ${w.amount || '-'} ${w.unit}`) : ['- Keine']),
+                ``,
+                `--- MATERIAL & MASCHINEN ---`,
+                ...(draft.materialItems && draft.materialItems.length ? draft.materialItems.map(mat => `- ${mat.name}: ${mat.amount || '1'} ${mat.unit}`) : ['- Keine'])
+            ];
+
+            const to = encodeURIComponent(settings.recipientEmail || '');
+            const cc = settings.ccEmail ? `&cc=${encodeURIComponent(settings.ccEmail)}` : '';
+            const mailtoUrl = `mailto:${to}?subject=${encodeURIComponent(subject)}${cc}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
+            window.location.href = mailtoUrl;
+        }
+
+        // ==========================================
+        // HILFSFUNKTIONEN
+        // ==========================================
+        function showToast(msg, bgClass = 'bg-gray-800') {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.className = `fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-white text-sm font-semibold shadow-lg transition-all duration-300 ${bgClass}`;
+            toast.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 2600);
+        }
+
+        function openConfirmModal(title, text, onConfirm) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-text').textContent = text;
+            const okBtn = document.getElementById('confirm-ok-btn');
+            okBtn.onclick = () => {
+                closeConfirmModal();
+                onConfirm();
+            };
+            document.getElementById('confirm-modal').classList.remove('hidden');
+            document.getElementById('confirm-modal').classList.add('flex');
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirm-modal').classList.add('hidden');
+            document.getElementById('confirm-modal').classList.remove('flex');
+        }
+
+        function escapeHTML(str) {
+            return String(str || '').replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[m]));
+        }
+    </script>
+</body>
+</html>
